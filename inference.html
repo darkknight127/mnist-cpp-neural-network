@@ -1,0 +1,1595 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MNIST digit recognizer</title>
+    <style>
+        :root {
+            --text-color: #1E293B;
+            --muted-color: #64748B;
+            --border-color: #CBD5E1;
+            --divider-color: #E2E8F0;
+            --primary-color: #2563EB;
+            --primary-hover-color: #1D4ED8;
+            --secondary-hover-color: #475569;
+            --highlight-color: #F97316;
+            --error-color: #DC2626;
+            --page-background: #FFFFFF;
+            --bottom-bar-height: 76px;
+            --model-panel-width: 33.3333vw;
+            --stage-width: 100vw;
+        }
+
+        body.isModelPanelOpen {
+            --stage-width: calc(100vw - var(--model-panel-width));
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: sans-serif;
+            font-weight: 600;
+            color: var(--text-color);
+            background: var(--page-background);
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        /* ---------- Stage: canvas on the left, probabilities beside it ---------- */
+
+        .stage {
+            min-height: 100vh;
+            padding: 24px 40px calc(var(--bottom-bar-height) + 24px);
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            gap: 56px;
+        }
+
+        body.isModelPanelOpen .stage {
+            margin-right: var(--model-panel-width);
+        }
+
+        .stage.isDraggingFile {
+            background: #F8FAFC;
+        }
+
+        .canvasColumn {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* Stage padding (80) + gap (56) + prediction panel (280) + margin = 420 */
+        .drawingCanvas {
+            display: block;
+            width: min(70vh, max(240px, calc(var(--stage-width) - 420px)));
+            aspect-ratio: 1;
+            border: 3px solid var(--text-color);
+            border-radius: 6px;
+            background: white;
+            cursor: crosshair;
+            touch-action: none;
+        }
+
+        .timingText {
+            min-height: 18px;
+            font-size: 13px;
+            color: var(--muted-color);
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ---------- Prediction ---------- */
+
+        .predictionPanel {
+            width: 280px;
+        }
+
+        .predictionSummary {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        /* 3 x 28 = 84px: an exact multiple, so the pixels stay perfectly square. */
+        .inputPreview {
+            box-sizing: content-box;
+            flex-shrink: 0;
+            width: 84px;
+            height: 84px;
+            border: 3px solid var(--text-color);
+            border-radius: 6px;
+            background: black;
+            image-rendering: pixelated;
+        }
+
+        .arrowIcon {
+            flex-shrink: 0;
+            color: var(--muted-color);
+        }
+
+        .predictionResult {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .predictedDigit {
+            min-width: 72px;
+            font-size: 72px;
+            line-height: 1;
+            text-align: center;
+        }
+
+        .confidenceText {
+            font-size: 13px;
+            color: var(--muted-color);
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .probabilityRow {
+            display: grid;
+            grid-template-columns: 16px 1fr 56px;
+            align-items: center;
+            gap: 10px;
+            margin: 4px 0;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .probabilityTrack {
+            height: 10px;
+            border-radius: 5px;
+            background: var(--divider-color);
+            overflow: hidden;
+        }
+
+        .probabilityFill {
+            height: 100%;
+            width: 0;
+            background: var(--border-color);
+        }
+
+        .probabilityRow.isTopPrediction .probabilityFill {
+            background: var(--primary-color);
+        }
+
+        .probabilityPercent {
+            text-align: right;
+            color: var(--muted-color);
+        }
+
+        /* ---------- Bottom bar ---------- */
+
+        .bottomBar {
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 5;
+            min-height: var(--bottom-bar-height);
+            padding: 14px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            background: var(--page-background);
+            border-top: 1px solid var(--divider-color);
+        }
+
+        body.isModelPanelOpen .bottomBar {
+            right: var(--model-panel-width);
+        }
+
+        .button {
+            height: 42px;
+            padding: 0 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            border: none;
+            border-radius: 6px;
+            background: var(--primary-color);
+            color: white;
+            font: inherit;
+            outline: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .button:hover:not(:disabled) {
+            background: var(--primary-hover-color);
+        }
+
+        .button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .button.secondary {
+            background: var(--muted-color);
+        }
+
+        .button.secondary:hover:not(:disabled) {
+            background: var(--secondary-hover-color);
+        }
+
+        .button.iconButton {
+            width: 48px;
+            padding: 0;
+        }
+
+        .icon {
+            flex-shrink: 0;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .statusText {
+            margin: 0;
+            font-size: 14px;
+            color: var(--muted-color);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .statusText.isError {
+            color: var(--error-color);
+        }
+
+        /* ---------- Model panel (right third of the screen) ---------- */
+
+        .toggleModelButton {
+            display: none;
+        }
+
+        .modelPanel {
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 10;
+            width: var(--model-panel-width);
+            display: flex;
+            flex-direction: column;
+            background: var(--page-background);
+            border-left: 1px solid var(--divider-color);
+        }
+
+        .modelPanelHeader {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 20px 0;
+        }
+
+        .modelPanelTitle {
+            margin: 0;
+            font-size: 18px;
+        }
+
+        .networkSvg {
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+        }
+
+        .networkLegend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 16px;
+            padding: 12px 20px 16px;
+            border-top: 1px solid var(--divider-color);
+            font-size: 12px;
+            color: var(--muted-color);
+        }
+
+        .legendItem {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .legendSwatch {
+            width: 18px;
+            height: 3px;
+            border-radius: 2px;
+        }
+
+        .legendSwatch.positive {
+            background: var(--primary-color);
+        }
+
+        .legendSwatch.negative {
+            background: var(--highlight-color);
+        }
+
+        .legendSwatch.inactive {
+            background: var(--border-color);
+        }
+
+        .legendNote {
+            width: 100%;
+        }
+
+        /* Network drawing (SVG elements, styled by class) */
+
+        .networkLayerName {
+            font-size: 12px;
+            font-weight: 700;
+            fill: var(--text-color);
+            text-anchor: middle;
+        }
+
+        .networkLayerSize {
+            font-size: 10px;
+            fill: var(--muted-color);
+            text-anchor: middle;
+        }
+
+        .weightLink {
+            fill: none;
+            stroke-linecap: round;
+        }
+
+        .weightLink.inactive {
+            stroke: var(--border-color);
+            stroke-width: 0.7;
+            opacity: 0.55;
+        }
+
+        .weightLink.positive {
+            stroke: var(--primary-color);
+        }
+
+        .weightLink.negative {
+            stroke: var(--highlight-color);
+        }
+
+        /* Wide invisible line on top of each link: an easy target for hovering. */
+        .weightLinkHit {
+            stroke: transparent;
+            stroke-width: 7;
+            pointer-events: stroke;
+            cursor: crosshair;
+        }
+
+        .hoveredLink {
+            stroke: var(--text-color);
+            stroke-width: 3;
+            stroke-linecap: round;
+            pointer-events: none;
+        }
+
+        .neuron {
+            stroke: var(--text-color);
+            stroke-width: 2;
+        }
+
+        .neuron.isTopPrediction {
+            fill: var(--highlight-color);
+        }
+
+        .outputLabel {
+            font-size: 11px;
+            font-weight: 700;
+            fill: var(--text-color);
+            dominant-baseline: middle;
+        }
+
+        .hiddenNeuronsMarker circle {
+            fill: var(--muted-color);
+        }
+
+        .linkTooltip {
+            position: fixed;
+            z-index: 20;
+            padding: 8px 10px;
+            border-radius: 6px;
+            background: var(--text-color);
+            color: white;
+            font-size: 12px;
+            line-height: 1.5;
+            white-space: nowrap;
+            pointer-events: none;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .linkTooltip .tooltipTitle {
+            margin-bottom: 2px;
+        }
+
+        .linkTooltip .tooltipMuted {
+            color: var(--border-color);
+            font-weight: 400;
+        }
+
+        @media (max-width: 820px) {
+            :root {
+                --model-panel-width: 100vw;
+            }
+
+            .stage {
+                flex-direction: column;
+                gap: 28px;
+                padding-left: 20px;
+                padding-right: 20px;
+            }
+
+            .drawingCanvas {
+                width: min(70vh, 90vw);
+            }
+
+            body.isModelPanelOpen .stage {
+                margin-right: 0;
+            }
+
+            body.isModelPanelOpen .bottomBar {
+                right: 0;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="stage">
+        <div class="canvasColumn">
+            <canvas class="drawingCanvas"></canvas>
+            <div class="timingText"></div>
+        </div>
+
+        <div class="predictionPanel">
+            <div class="predictionSummary">
+                <canvas class="inputPreview" width="28" height="28"
+                    title="What the model is fed: 28×28, white ink on black, centered by mass"></canvas>
+
+                <svg class="icon arrowIcon" width="28" height="28" viewBox="0 0 24 24" aria-label="gives" role="img">
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+
+                <div class="predictionResult">
+                    <div class="predictedDigit">–</div>
+                    <div class="confidenceText"></div>
+                </div>
+            </div>
+
+            <div class="probabilityList"></div>
+        </div>
+    </main>
+
+    <aside class="modelPanel" hidden>
+        <header class="modelPanelHeader">
+            <h2 class="modelPanelTitle">Network</h2>
+
+            <button class="button secondary iconButton closeModelButton" type="button" title="Hide model" aria-label="Hide model">
+                <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+            </button>
+        </header>
+
+        <svg class="networkSvg" preserveAspectRatio="xMidYMid meet"></svg>
+
+        <footer class="networkLegend">
+            <span class="legendItem"><span class="legendSwatch positive"></span>Triggered, positive</span>
+            <span class="legendItem"><span class="legendSwatch negative"></span>Triggered, negative</span>
+            <span class="legendItem"><span class="legendSwatch inactive"></span>Not triggered</span>
+            <span class="legendNote">Shows the most active neurons of each layer; ⋮ marks hidden neurons. Hover a link to read its weight.</span>
+        </footer>
+    </aside>
+
+    <div class="linkTooltip" hidden></div>
+
+    <footer class="bottomBar">
+        <button class="button uploadButton" type="button">
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+            </svg>
+            Upload model.bin
+        </button>
+
+        <button class="button secondary toggleModelButton" type="button" disabled>
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="5" cy="6" r="2" />
+                <circle cx="5" cy="18" r="2" />
+                <circle cx="19" cy="12" r="2" />
+                <path d="M7 6l10 6M7 18l10-6" />
+            </svg>
+            <span class="toggleModelLabel">See model</span>
+        </button>
+
+        <button class="button secondary iconButton clearButton" type="button" title="Clear canvas (C)" aria-label="Clear canvas">
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5" />
+            </svg>
+        </button>
+
+        <input class="modelFileInput" type="file" accept=".bin" hidden>
+        <p class="statusText"></p>
+    </footer>
+
+    <!-- ================= Domain: model, drawing data (no DOM access) ================= -->
+    <script data-section="domain">
+        const GRID_SIZE = 28;
+        const MODEL_MAGIC_NUMBER = 561348792;
+        const MAX_HIDDEN_LAYERS = 16;
+        const MAX_LAYER_SIZE = 1 << 20;
+
+        // Inputs are fed as ink intensity in [0, 1] (white-on-black MNIST convention, i.e. x / 255).
+        // Set to true if the network was trained on (x - 0.1307) / 0.3081 instead.
+        const STANDARDIZE_INPUT = false;
+        const MNIST_MEAN = 0.1307;
+        const MNIST_STANDARD_DEVIATION = 0.3081;
+
+        /**
+         * A fully connected network loaded from the binary written by saveNetwork() in C.
+         *
+         * File layout (little-endian, 32-bit):
+         *   header: magic, hiddenLayerCount, inputSize, outputSize, hiddenSizes[]
+         *   body:   for each layer, for each neuron: weights[fanIn], bias
+         */
+        class MnistModel {
+            /**
+             * @param {number[]} layerSizes [inputSize, ...hiddenSizes, outputSize]
+             * @param {{weights: Float32Array, biases: Float32Array, inputSize: number, outputSize: number}[]} layers
+             *        `weights` is row-major: the weights of neuron j start at j * inputSize.
+             * @param {number} parameterCount
+             */
+            constructor(layerSizes, layers, parameterCount) {
+                this.layerSizes = layerSizes;
+                this.layers = layers;
+                this.parameterCount = parameterCount;
+            }
+
+            get inputSize() {
+                return this.layerSizes[0];
+            }
+
+            get outputSize() {
+                return this.layerSizes[this.layerSizes.length - 1];
+            }
+
+            get architectureLabel() {
+                return this.layerSizes.join(" → ");
+            }
+
+            static fromArrayBuffer(arrayBuffer) {
+                const alignedBuffer = arrayBuffer.byteLength % 4 === 0
+                    ? arrayBuffer
+                    : arrayBuffer.slice(0, arrayBuffer.byteLength & ~3);
+
+                if (alignedBuffer.byteLength < 16) {
+                    throw new Error("File is too small to be a model.");
+                }
+
+                const headerWords = new Uint32Array(alignedBuffer);
+                const floatWords = new Float32Array(alignedBuffer);
+
+                const magicNumber = headerWords[0];
+                const hiddenLayerCount = headerWords[1];
+                const inputSize = headerWords[2];
+                const outputSize = headerWords[3];
+
+                if (magicNumber !== MODEL_MAGIC_NUMBER) {
+                    throw new Error(`Invalid magic number (${magicNumber}).`);
+                }
+                if (hiddenLayerCount < 1 || hiddenLayerCount > MAX_HIDDEN_LAYERS) {
+                    throw new Error(`Invalid hidden layer count (${hiddenLayerCount}).`);
+                }
+
+                const headerWordCount = 4 + hiddenLayerCount;
+                if (floatWords.length < headerWordCount) {
+                    throw new Error("Truncated header.");
+                }
+
+                const layerSizes = [inputSize];
+                for (let hiddenIndex = 0; hiddenIndex < hiddenLayerCount; hiddenIndex++) {
+                    layerSizes.push(headerWords[4 + hiddenIndex]);
+                }
+                layerSizes.push(outputSize);
+
+                if (layerSizes.some(size => size <= 0 || size > MAX_LAYER_SIZE)) {
+                    throw new Error(`Invalid layer size in header (${layerSizes.join(", ")}).`);
+                }
+
+                let parameterCount = 0;
+                for (let layerIndex = 0; layerIndex < layerSizes.length - 1; layerIndex++) {
+                    parameterCount += layerSizes[layerIndex + 1] * (layerSizes[layerIndex] + 1);
+                }
+
+                const expectedWordCount = headerWordCount + parameterCount;
+                if (floatWords.length !== expectedWordCount) {
+                    throw new Error(
+                        `Size mismatch: expected ${expectedWordCount * 4} bytes, got ${arrayBuffer.byteLength}.`
+                    );
+                }
+
+                const layers = [];
+                let cursor = headerWordCount;
+
+                for (let layerIndex = 0; layerIndex < layerSizes.length - 1; layerIndex++) {
+                    const layerInputSize = layerSizes[layerIndex];
+                    const layerOutputSize = layerSizes[layerIndex + 1];
+                    const weights = new Float32Array(layerOutputSize * layerInputSize);
+                    const biases = new Float32Array(layerOutputSize);
+
+                    for (let neuronIndex = 0; neuronIndex < layerOutputSize; neuronIndex++) {
+                        weights.set(floatWords.subarray(cursor, cursor + layerInputSize), neuronIndex * layerInputSize);
+                        cursor += layerInputSize;
+                        biases[neuronIndex] = floatWords[cursor++];
+                    }
+
+                    layers.push({ weights, biases, inputSize: layerInputSize, outputSize: layerOutputSize });
+                }
+
+                return new MnistModel(layerSizes, layers, parameterCount);
+            }
+
+            static relu(value) {
+                return value < 0 ? 0 : value;
+            }
+
+            // In place, numerically stable (subtracts the max before exponentiating).
+            static softmax(values) {
+                let maxValue = values[0];
+                for (let i = 1; i < values.length; i++) {
+                    if (values[i] > maxValue) maxValue = values[i];
+                }
+
+                let sum = 0;
+                for (let i = 0; i < values.length; i++) {
+                    values[i] = Math.exp(values[i] - maxValue);
+                    sum += values[i];
+                }
+
+                for (let i = 0; i < values.length; i++) values[i] /= sum;
+            }
+
+            // Hidden layers use ReLU, the output layer is linear, then softmax gives probabilities.
+            // Returns the activations of every layer: [input, ...hidden, probabilities].
+            computeLayerActivations(modelInput) {
+                const layerActivations = [modelInput];
+                const outputLayerIndex = this.layers.length - 1;
+
+                this.layers.forEach((layer, layerIndex) => {
+                    const { weights, biases, inputSize, outputSize } = layer;
+                    const previousActivations = layerActivations[layerIndex];
+                    const activations = new Float32Array(outputSize);
+
+                    for (let neuronIndex = 0; neuronIndex < outputSize; neuronIndex++) {
+                        const weightsOffset = neuronIndex * inputSize;
+                        let weightedSum = biases[neuronIndex];
+
+                        for (let inputIndex = 0; inputIndex < inputSize; inputIndex++) {
+                            weightedSum += weights[weightsOffset + inputIndex] * previousActivations[inputIndex];
+                        }
+
+                        activations[neuronIndex] = layerIndex < outputLayerIndex
+                            ? MnistModel.relu(weightedSum)
+                            : weightedSum;
+                    }
+
+                    layerActivations.push(activations);
+                });
+
+                MnistModel.softmax(layerActivations[layerActivations.length - 1]);
+                return layerActivations;
+            }
+
+            // The predicted digit is the index of the highest probability.
+            predict(modelInput) {
+                const layerActivations = this.computeLayerActivations(modelInput);
+                const probabilities = layerActivations[layerActivations.length - 1];
+
+                let predictedDigit = 0;
+                for (let i = 1; i < probabilities.length; i++) {
+                    if (probabilities[i] > probabilities[predictedDigit]) predictedDigit = i;
+                }
+
+                return { predictedDigit, probabilities, layerActivations };
+            }
+        }
+
+        /** A round brush: full intensity in the core, linear falloff to zero at the outer radius. */
+        class Brush {
+            constructor(radius = 1.8, softness = 0.5) {
+                this.radius = radius;
+                this.coreRadius = radius * (1 - softness);
+            }
+
+            intensityAt(distance) {
+                if (distance <= this.coreRadius) return 1;
+                if (distance >= this.radius) return 0;
+                return (this.radius - distance) / (this.radius - this.coreRadius);
+            }
+        }
+
+        /** The 28x28 drawing: 0 = blank paper, 1 = full ink (an inverted black-on-white drawing). */
+        class DrawingGrid {
+            static STAMP_SPACING_IN_CELLS = 0.25;
+
+            constructor(size = GRID_SIZE) {
+                this.size = size;
+                this.inkIntensity = new Float32Array(size * size);
+            }
+
+            clear() {
+                this.inkIntensity.fill(0);
+            }
+
+            isBlank() {
+                return !this.inkIntensity.some(intensity => intensity > 0);
+            }
+
+            stamp(centerX, centerY, brush) {
+                const firstColumn = Math.max(0, Math.floor(centerX - brush.radius - 1));
+                const lastColumn = Math.min(this.size - 1, Math.ceil(centerX + brush.radius + 1));
+                const firstRow = Math.max(0, Math.floor(centerY - brush.radius - 1));
+                const lastRow = Math.min(this.size - 1, Math.ceil(centerY + brush.radius + 1));
+
+                for (let row = firstRow; row <= lastRow; row++) {
+                    for (let column = firstColumn; column <= lastColumn; column++) {
+                        const distance = Math.hypot(column + 0.5 - centerX, row + 0.5 - centerY);
+                        const brushIntensity = brush.intensityAt(distance);
+                        const cellIndex = row * this.size + column;
+
+                        // Keep the strongest value so overlapping stamps don't build up unevenly.
+                        if (brushIntensity > this.inkIntensity[cellIndex]) {
+                            this.inkIntensity[cellIndex] = brushIntensity;
+                        }
+                    }
+                }
+            }
+
+            // Stamps along the segment so fast pointer movement leaves no gaps.
+            drawStroke(startPoint, endPoint, brush) {
+                if (!startPoint) {
+                    this.stamp(endPoint.x, endPoint.y, brush);
+                    return;
+                }
+
+                const distance = Math.hypot(endPoint.x - startPoint.x, endPoint.y - startPoint.y);
+                const stampCount = Math.max(1, Math.ceil(distance / DrawingGrid.STAMP_SPACING_IN_CELLS));
+
+                for (let stampIndex = 1; stampIndex <= stampCount; stampIndex++) {
+                    const progress = stampIndex / stampCount;
+                    this.stamp(
+                        startPoint.x + (endPoint.x - startPoint.x) * progress,
+                        startPoint.y + (endPoint.y - startPoint.y) * progress,
+                        brush
+                    );
+                }
+            }
+
+            // Shifts the ink so its center of mass lands on the image center (MNIST convention).
+            getCenteredInk() {
+                let totalMass = 0;
+                let massX = 0;
+                let massY = 0;
+
+                for (let row = 0; row < this.size; row++) {
+                    for (let column = 0; column < this.size; column++) {
+                        const intensity = this.inkIntensity[row * this.size + column];
+                        totalMass += intensity;
+                        massX += intensity * column;
+                        massY += intensity * row;
+                    }
+                }
+
+                if (totalMass < 1e-6) return this.inkIntensity;
+
+                const shiftX = Math.round((this.size - 1) / 2 - massX / totalMass);
+                const shiftY = Math.round((this.size - 1) / 2 - massY / totalMass);
+                const centeredInk = new Float32Array(this.size * this.size);
+
+                for (let row = 0; row < this.size; row++) {
+                    for (let column = 0; column < this.size; column++) {
+                        const targetColumn = column + shiftX;
+                        const targetRow = row + shiftY;
+                        if (targetColumn < 0 || targetColumn >= this.size || targetRow < 0 || targetRow >= this.size) continue;
+
+                        centeredInk[targetRow * this.size + targetColumn] = this.inkIntensity[row * this.size + column];
+                    }
+                }
+
+                return centeredInk;
+            }
+
+            // The array that is fed to the network: centered, then normalized.
+            // Pass an already computed centeredInk to avoid centering twice.
+            toModelInput(centeredInk = this.getCenteredInk()) {
+                if (!STANDARDIZE_INPUT) return Float32Array.from(centeredInk);
+
+                return centeredInk.map(intensity => (intensity - MNIST_MEAN) / MNIST_STANDARD_DEVIATION);
+            }
+        }
+
+        /** Chooses which neurons of a layer are drawn when the layer is too big to show entirely. */
+        class NeuronSelector {
+            /**
+             * Returns the indices (ascending) of the neurons to draw: every neuron if the layer fits,
+             * otherwise the `maxVisible` most active ones. Without activations, the first ones.
+             */
+            static selectVisible(activations, layerSize, maxVisible) {
+                const indices = Array.from({ length: layerSize }, (_, index) => index);
+                if (layerSize <= maxVisible) return indices;
+
+                if (activations) {
+                    indices.sort((a, b) => activations[b] - activations[a] || a - b);
+                }
+
+                return indices.slice(0, maxVisible).sort((a, b) => a - b);
+            }
+        }
+    </script>
+
+    <!-- ================= Interface: views and application wiring ================= -->
+    <script data-section="interface">
+        const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+        /** Draws the grid on a canvas and turns pointer input into strokes. */
+        class GridCanvas {
+            static GRID_LINE_COLOR = "#CBD5E1";
+            static INK_COLOR = "0, 0, 0"; // true black at full intensity
+
+            #canvas;
+            #context;
+            #drawingGrid;
+            #brush;
+            #onChange;
+            #isDrawing = false;
+            #lastStrokePoint = null;
+
+            constructor(canvasElement, drawingGrid, brush, onChange) {
+                this.#canvas = canvasElement;
+                this.#context = canvasElement.getContext("2d");
+                this.#drawingGrid = drawingGrid;
+                this.#brush = brush;
+                this.#onChange = onChange;
+
+                this.#bindPointerEvents();
+
+                // Keep the backing store at the displayed pixel size so lines stay crisp.
+                new ResizeObserver(() => {
+                    this.#resizeToDisplaySize();
+                    this.render();
+                }).observe(this.#canvas);
+            }
+
+            #resizeToDisplaySize() {
+                const pixelRatio = window.devicePixelRatio || 1;
+                const pixelSize = Math.max(1, Math.round(this.#canvas.clientWidth * pixelRatio));
+                this.#canvas.width = pixelSize;
+                this.#canvas.height = pixelSize;
+            }
+
+            #toGridPoint(pointerEvent) {
+                const bounds = this.#canvas.getBoundingClientRect();
+                // clientLeft/clientTop/clientWidth/clientHeight exclude the canvas border.
+                return {
+                    x: (pointerEvent.clientX - bounds.left - this.#canvas.clientLeft) / this.#canvas.clientWidth * GRID_SIZE,
+                    y: (pointerEvent.clientY - bounds.top - this.#canvas.clientTop) / this.#canvas.clientHeight * GRID_SIZE
+                };
+            }
+
+            #continueStroke(pointerEvent) {
+                const point = this.#toGridPoint(pointerEvent);
+                this.#drawingGrid.drawStroke(this.#lastStrokePoint, point, this.#brush);
+                this.#lastStrokePoint = point;
+                this.#onChange();
+            }
+
+            #endStroke() {
+                this.#isDrawing = false;
+                this.#lastStrokePoint = null;
+            }
+
+            #bindPointerEvents() {
+                this.#canvas.addEventListener("pointerdown", pointerEvent => {
+                    this.#isDrawing = true;
+                    this.#lastStrokePoint = null;
+                    this.#canvas.setPointerCapture(pointerEvent.pointerId);
+                    this.#continueStroke(pointerEvent);
+                });
+
+                this.#canvas.addEventListener("pointermove", pointerEvent => {
+                    if (this.#isDrawing) this.#continueStroke(pointerEvent);
+                });
+
+                this.#canvas.addEventListener("pointerup", () => this.#endStroke());
+                this.#canvas.addEventListener("pointercancel", () => this.#endStroke());
+            }
+
+            render() {
+                const context = this.#context;
+                const canvasPixelSize = this.#canvas.width;
+                const cellPixelSize = canvasPixelSize / GRID_SIZE;
+                const cellEdge = index => Math.round(index * cellPixelSize);
+
+                context.fillStyle = "#FFFFFF";
+                context.fillRect(0, 0, canvasPixelSize, canvasPixelSize);
+
+                // Grid lines first, so painted cells cover them completely.
+                context.strokeStyle = GridCanvas.GRID_LINE_COLOR;
+                context.lineWidth = 1;
+                context.beginPath();
+                for (let line = 1; line < GRID_SIZE; line++) {
+                    const offset = cellEdge(line) + 0.5;
+                    context.moveTo(offset, 0);
+                    context.lineTo(offset, canvasPixelSize);
+                    context.moveTo(0, offset);
+                    context.lineTo(canvasPixelSize, offset);
+                }
+                context.stroke();
+
+                for (let row = 0; row < GRID_SIZE; row++) {
+                    for (let column = 0; column < GRID_SIZE; column++) {
+                        const intensity = this.#drawingGrid.inkIntensity[row * GRID_SIZE + column];
+                        if (intensity <= 0) continue;
+
+                        context.fillStyle = `rgba(${GridCanvas.INK_COLOR}, ${intensity})`;
+                        context.fillRect(
+                            cellEdge(column),
+                            cellEdge(row),
+                            cellEdge(column + 1) - cellEdge(column),
+                            cellEdge(row + 1) - cellEdge(row)
+                        );
+                    }
+                }
+            }
+        }
+
+        /** The small black box showing the 28x28 image the model is actually fed (white ink on black). */
+        class ModelInputPreview {
+            #context;
+            #imageData;
+
+            constructor(canvasElement) {
+                this.#context = canvasElement.getContext("2d");
+                this.#imageData = this.#context.createImageData(GRID_SIZE, GRID_SIZE);
+            }
+
+            render(centeredInk) {
+                const pixels = this.#imageData.data;
+
+                for (let i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
+                    const brightness = Math.round(centeredInk[i] * 255);
+                    pixels[i * 4] = brightness;
+                    pixels[i * 4 + 1] = brightness;
+                    pixels[i * 4 + 2] = brightness;
+                    pixels[i * 4 + 3] = 255;
+                }
+
+                this.#context.putImageData(this.#imageData, 0, 0);
+            }
+        }
+
+        /** Shows the predicted digit, per-class probabilities and the time the prediction took. */
+        class PredictionView {
+            #digitElement;
+            #confidenceElement;
+            #listElement;
+            #timingElement;
+
+            constructor({ digitElement, confidenceElement, listElement, timingElement }) {
+                this.#digitElement = digitElement;
+                this.#confidenceElement = confidenceElement;
+                this.#listElement = listElement;
+                this.#timingElement = timingElement;
+            }
+
+            buildRows(classCount) {
+                this.#listElement.replaceChildren();
+
+                for (let digit = 0; digit < classCount; digit++) {
+                    const row = document.createElement("div");
+                    row.className = "probabilityRow";
+                    row.innerHTML = `
+                        <span class="probabilityDigit">${digit}</span>
+                        <div class="probabilityTrack"><div class="probabilityFill"></div></div>
+                        <span class="probabilityPercent">0.0%</span>`;
+                    this.#listElement.appendChild(row);
+                }
+            }
+
+            #updateRows(prediction) {
+                [...this.#listElement.children].forEach((row, digit) => {
+                    const probability = prediction ? prediction.probabilities[digit] : 0;
+                    const percentText = `${(probability * 100).toFixed(1)}%`;
+
+                    row.classList.toggle("isTopPrediction", !!prediction && digit === prediction.predictedDigit);
+                    row.querySelector(".probabilityFill").style.width = percentText;
+                    row.querySelector(".probabilityPercent").textContent = percentText;
+                });
+            }
+
+            render(prediction, elapsedMilliseconds) {
+                this.#updateRows(prediction);
+                this.#digitElement.textContent = prediction.predictedDigit;
+                this.#confidenceElement.textContent =
+                    `Confidence ${(prediction.probabilities[prediction.predictedDigit] * 100).toFixed(1)}%`;
+                this.#timingElement.textContent = `Took ${elapsedMilliseconds.toFixed(2)} ms`;
+            }
+
+            renderIdle(message) {
+                this.#updateRows(null);
+                this.#digitElement.textContent = "?";
+                this.#confidenceElement.textContent = message;
+                this.#timingElement.textContent = "";
+            }
+        }
+
+        /**
+         * Draws the network as an SVG: one column per layer, one circle per visible neuron and one line
+         * per weight between visible neurons of neighboring layers.
+         *
+         * - Layers too big to fit show their most active neurons, with a vertical "⋮" wherever neurons are hidden.
+         * - A link is "triggered" when its source neuron is active (> 0): it is then drawn blue when it pushes
+         *   its target up (weight * activation > 0) and orange when it pushes it down.
+         * - Hovering a link shows its weight.
+         */
+        class NetworkView {
+            static MAX_VISIBLE_NEURONS = 12; // always raised to the output layer size if that is larger
+            static VIEW_WIDTH = 400;
+            static VIEW_HEIGHT = 720;
+            static MARGIN_X = 46;
+            static HEADER_HEIGHT = 64;
+            static MARGIN_BOTTOM = 24;
+            static NEURON_SLOT_WEIGHT = 1;
+            static GAP_SLOT_WEIGHT = 0.6;
+            static MAX_SLOT_HEIGHT = 56;
+            static MAX_NEURON_RADIUS = 12;
+
+            #svg;
+            #tooltip;
+            #hoverLine;
+            #model = null;
+            #layerActivations = null;
+            #isVisible = false;
+            #isRenderQueued = false;
+            #hoveredLinkKey = null;
+
+            constructor({ svgElement, tooltipElement }) {
+                this.#svg = svgElement;
+                this.#tooltip = tooltipElement;
+
+                this.#svg.setAttribute("viewBox", `0 0 ${NetworkView.VIEW_WIDTH} ${NetworkView.VIEW_HEIGHT}`);
+
+                this.#hoverLine = document.createElementNS(SVG_NAMESPACE, "line");
+                this.#hoverLine.setAttribute("class", "hoveredLink");
+
+                this.#svg.addEventListener("mousemove", mouseEvent => this.#handleMouseMove(mouseEvent));
+                this.#svg.addEventListener("mouseleave", () => this.#hideTooltip());
+            }
+
+            setModel(model) {
+                this.#model = model;
+                this.#layerActivations = null;
+                this.#queueRender();
+            }
+
+            // Pass null to show the network at rest (no signal).
+            update(layerActivations) {
+                this.#layerActivations = layerActivations;
+                this.#queueRender();
+            }
+
+            setVisible(isVisible) {
+                this.#isVisible = isVisible;
+                if (isVisible) this.#queueRender();
+                else this.#hideTooltip();
+            }
+
+            // Several strokes can arrive within one frame: draw only once per frame.
+            #queueRender() {
+                if (!this.#isVisible || this.#isRenderQueued) return;
+
+                this.#isRenderQueued = true;
+                requestAnimationFrame(() => {
+                    this.#isRenderQueued = false;
+                    this.#render();
+                });
+            }
+
+            // ----- naming -----
+
+            #layerName(layerIndex) {
+                if (layerIndex === 0) return "Input";
+                if (layerIndex === this.#model.layerSizes.length - 1) return "Output";
+                return `Hidden ${layerIndex}`;
+            }
+
+            #neuronName(layerIndex, neuronIndex) {
+                if (layerIndex === 0) {
+                    return `pixel (${Math.floor(neuronIndex / GRID_SIZE)}, ${neuronIndex % GRID_SIZE})`;
+                }
+                if (layerIndex === this.#model.layerSizes.length - 1) return `digit ${neuronIndex}`;
+                return `H${layerIndex} #${neuronIndex}`;
+            }
+
+            // ----- layout -----
+
+            // A layer is a vertical list of slots: neurons, and gaps standing for hidden neurons.
+            #buildSlots(visibleIndices, layerSize) {
+                const slots = [];
+                let previousIndex = -1;
+
+                visibleIndices.forEach(index => {
+                    if (index - previousIndex > 1) slots.push({ type: "gap", hiddenCount: index - previousIndex - 1 });
+                    slots.push({ type: "neuron", index });
+                    previousIndex = index;
+                });
+
+                if (layerSize - 1 - previousIndex > 0) {
+                    slots.push({ type: "gap", hiddenCount: layerSize - 1 - previousIndex });
+                }
+
+                return slots;
+            }
+
+            #buildLayout() {
+                const { VIEW_WIDTH, VIEW_HEIGHT, MARGIN_X, HEADER_HEIGHT, MARGIN_BOTTOM } = NetworkView;
+                const model = this.#model;
+                const maxVisible = Math.max(NetworkView.MAX_VISIBLE_NEURONS, model.outputSize);
+                const columnSpacing = (VIEW_WIDTH - 2 * MARGIN_X) / (model.layerSizes.length - 1);
+                const availableHeight = VIEW_HEIGHT - MARGIN_BOTTOM - HEADER_HEIGHT;
+                const slotWeight = slot => slot.type === "neuron" ? NetworkView.NEURON_SLOT_WEIGHT : NetworkView.GAP_SLOT_WEIGHT;
+
+                const layers = model.layerSizes.map((layerSize, layerIndex) => {
+                    const visibleIndices = NeuronSelector.selectVisible(
+                        this.#layerActivations?.[layerIndex], layerSize, maxVisible
+                    );
+                    const slots = this.#buildSlots(visibleIndices, layerSize);
+                    const totalWeight = slots.reduce((sum, slot) => sum + slotWeight(slot), 0);
+                    const slotHeight = Math.min(NetworkView.MAX_SLOT_HEIGHT, availableHeight / totalWeight);
+
+                    // Center the layer vertically, then give every slot its share of the height.
+                    let cursorY = HEADER_HEIGHT + (availableHeight - totalWeight * slotHeight) / 2;
+                    slots.forEach(slot => {
+                        const height = slotWeight(slot) * slotHeight;
+                        slot.y = cursorY + height / 2;
+                        cursorY += height;
+                    });
+
+                    return {
+                        layerIndex,
+                        layerSize,
+                        x: MARGIN_X + layerIndex * columnSpacing,
+                        slots,
+                        slotHeight,
+                        neuronsByIndex: new Map(slots.filter(slot => slot.type === "neuron").map(slot => [slot.index, slot]))
+                    };
+                });
+
+                const smallestSlotHeight = Math.min(...layers.map(layer => layer.slotHeight));
+                const neuronRadius = Math.min(NetworkView.MAX_NEURON_RADIUS, smallestSlotHeight * 0.4);
+
+                return { layers, neuronRadius };
+            }
+
+            // ----- rendering -----
+
+            static mixWithPrimaryColor(strength) {
+                const mix = (from, to) => Math.round(from + (to - from) * strength);
+                return `rgb(${mix(255, 37)}, ${mix(255, 99)}, ${mix(255, 235)})`;
+            }
+
+            #buildLinkMarkup(layout) {
+                const model = this.#model;
+                const inactiveLinks = [];
+                const triggeredLinks = [];
+                const hitLines = [];
+
+                for (let layerIndex = 0; layerIndex < layout.layers.length - 1; layerIndex++) {
+                    const sourceLayer = layout.layers[layerIndex];
+                    const targetLayer = layout.layers[layerIndex + 1];
+                    const { weights, inputSize } = model.layers[layerIndex];
+                    const sourceActivations = this.#layerActivations?.[layerIndex];
+
+                    let strongestContribution = 1e-9;
+                    if (sourceActivations) {
+                        for (const sourceIndex of sourceLayer.neuronsByIndex.keys()) {
+                            const sourceActivation = sourceActivations[sourceIndex];
+                            if (sourceActivation <= 0) continue;
+
+                            for (const targetIndex of targetLayer.neuronsByIndex.keys()) {
+                                const contribution = Math.abs(weights[targetIndex * inputSize + sourceIndex] * sourceActivation);
+                                if (contribution > strongestContribution) strongestContribution = contribution;
+                            }
+                        }
+                    }
+
+                    for (const [sourceIndex, sourceSlot] of sourceLayer.neuronsByIndex) {
+                        const sourceActivation = sourceActivations ? sourceActivations[sourceIndex] : 0;
+                        const isTriggered = sourceActivation > 0;
+
+                        for (const [targetIndex, targetSlot] of targetLayer.neuronsByIndex) {
+                            const weight = weights[targetIndex * inputSize + sourceIndex];
+                            const coordinates = `x1="${sourceLayer.x}" y1="${sourceSlot.y}" x2="${targetLayer.x}" y2="${targetSlot.y}"`;
+
+                            hitLines.push(
+                                `<line class="weightLinkHit" ${coordinates} data-layer="${layerIndex}" data-source="${sourceIndex}" data-target="${targetIndex}"/>`
+                            );
+
+                            if (!isTriggered) {
+                                inactiveLinks.push(`<line class="weightLink inactive" ${coordinates}/>`);
+                                continue;
+                            }
+
+                            const contribution = weight * sourceActivation;
+                            const strength = Math.abs(contribution) / strongestContribution;
+                            triggeredLinks.push({
+                                strength,
+                                markup: `<line class="weightLink ${contribution >= 0 ? "positive" : "negative"}" ${coordinates}`
+                                    + ` style="stroke-opacity:${(0.25 + 0.75 * strength).toFixed(2)};stroke-width:${(0.8 + 2.2 * strength).toFixed(2)}"/>`
+                            });
+                        }
+                    }
+                }
+
+                // Strongest links on top.
+                triggeredLinks.sort((a, b) => a.strength - b.strength);
+
+                return {
+                    inactive: inactiveLinks.join(""),
+                    triggered: triggeredLinks.map(link => link.markup).join(""),
+                    hit: hitLines.join("")
+                };
+            }
+
+            #buildNeuronMarkup(layout) {
+                const model = this.#model;
+                const activations = this.#layerActivations;
+                const outputLayerIndex = model.layerSizes.length - 1;
+                const radius = layout.neuronRadius;
+
+                let predictedDigit = -1;
+                if (activations) {
+                    const probabilities = activations[outputLayerIndex];
+                    predictedDigit = probabilities.indexOf(Math.max(...probabilities));
+                }
+
+                const markup = [];
+
+                layout.layers.forEach(layer => {
+                    // Hidden activations are unbounded: scale them to the strongest one of their layer.
+                    let layerMaximum = 1;
+                    if (activations && layer.layerIndex > 0 && layer.layerIndex < outputLayerIndex) {
+                        layerMaximum = Math.max(1e-9, ...activations[layer.layerIndex]);
+                    }
+
+                    layer.slots.forEach(slot => {
+                        if (slot.type === "gap") {
+                            markup.push(
+                                `<g class="hiddenNeuronsMarker"><title>${slot.hiddenCount} hidden neurons</title>`
+                                + `<circle cx="${layer.x}" cy="${slot.y - 5}" r="1.8"/>`
+                                + `<circle cx="${layer.x}" cy="${slot.y}" r="1.8"/>`
+                                + `<circle cx="${layer.x}" cy="${slot.y + 5}" r="1.8"/></g>`
+                            );
+                            return;
+                        }
+
+                        const activation = activations ? activations[layer.layerIndex][slot.index] : null;
+                        const strength = activation === null ? 0 : Math.min(1, Math.max(0, activation / layerMaximum));
+                        const name = this.#neuronName(layer.layerIndex, slot.index);
+                        const description = activation === null
+                            ? name
+                            : layer.layerIndex === outputLayerIndex
+                                ? `${name} · probability ${(activation * 100).toFixed(1)}%`
+                                : `${name} · activation ${activation.toFixed(3)}`;
+                        const isTopPrediction = layer.layerIndex === outputLayerIndex && slot.index === predictedDigit;
+
+                        markup.push(
+                            `<circle class="neuron${isTopPrediction ? " isTopPrediction" : ""}" cx="${layer.x}" cy="${slot.y}" r="${radius}"`
+                            + ` fill="${NetworkView.mixWithPrimaryColor(strength)}"><title>${description}</title></circle>`
+                        );
+
+                        if (layer.layerIndex === outputLayerIndex) {
+                            markup.push(`<text class="outputLabel" x="${layer.x + radius + 8}" y="${slot.y}">${slot.index}</text>`);
+                        }
+                    });
+                });
+
+                return markup.join("");
+            }
+
+            #buildHeaderMarkup(layout) {
+                return layout.layers.map(layer =>
+                    `<text class="networkLayerName" x="${layer.x}" y="26">${this.#layerName(layer.layerIndex)}</text>`
+                    + `<text class="networkLayerSize" x="${layer.x}" y="42">${layer.layerSize.toLocaleString()} neurons</text>`
+                ).join("");
+            }
+
+            #render() {
+                this.#hideTooltip();
+
+                if (!this.#model) {
+                    this.#svg.replaceChildren();
+                    return;
+                }
+
+                const layout = this.#buildLayout();
+                const links = this.#buildLinkMarkup(layout);
+
+                this.#svg.innerHTML =
+                    `<g class="headers">${this.#buildHeaderMarkup(layout)}</g>`
+                    + `<g class="inactiveLinks">${links.inactive}</g>`
+                    + `<g class="triggeredLinks">${links.triggered}</g>`
+                    + `<g class="linkHitAreas">${links.hit}</g>`
+                    + `<g class="neuronLayer">${this.#buildNeuronMarkup(layout)}</g>`;
+
+                // The hover highlight sits above the links but below the neurons.
+                this.#svg.insertBefore(this.#hoverLine, this.#svg.querySelector(".neuronLayer"));
+            }
+
+            // ----- hover -----
+
+            #handleMouseMove(mouseEvent) {
+                const hitLine = mouseEvent.target.closest?.(".weightLinkHit");
+                if (!hitLine) {
+                    this.#hideTooltip();
+                    return;
+                }
+
+                const { layer, source, target } = hitLine.dataset;
+                const linkKey = `${layer}:${source}:${target}`;
+
+                if (linkKey !== this.#hoveredLinkKey) {
+                    this.#hoveredLinkKey = linkKey;
+                    this.#showLink(hitLine, Number(layer), Number(source), Number(target));
+                }
+
+                this.#positionTooltip(mouseEvent);
+            }
+
+            #showLink(hitLine, layerIndex, sourceIndex, targetIndex) {
+                const { weights, inputSize } = this.#model.layers[layerIndex];
+                const weight = weights[targetIndex * inputSize + sourceIndex];
+                const sourceActivation = this.#layerActivations?.[layerIndex][sourceIndex];
+
+                const formatSigned = value => `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(4)}`;
+
+                let detailLine = `<div class="tooltipMuted">Not triggered (source neuron is inactive)</div>`;
+                if (sourceActivation > 0) {
+                    detailLine = `<div class="tooltipMuted">activation ${sourceActivation.toFixed(3)} → contribution ${formatSigned(weight * sourceActivation)}</div>`;
+                }
+
+                this.#tooltip.innerHTML =
+                    `<div class="tooltipTitle">${this.#neuronName(layerIndex, sourceIndex)} → ${this.#neuronName(layerIndex + 1, targetIndex)}</div>`
+                    + `<div>weight <b>${formatSigned(weight)}</b></div>`
+                    + detailLine;
+
+                ["x1", "y1", "x2", "y2"].forEach(attribute =>
+                    this.#hoverLine.setAttribute(attribute, hitLine.getAttribute(attribute))
+                );
+                this.#hoverLine.style.display = "";
+                this.#tooltip.hidden = false;
+            }
+
+            #positionTooltip(mouseEvent) {
+                const margin = 8;
+                const left = Math.min(mouseEvent.clientX + 14, window.innerWidth - this.#tooltip.offsetWidth - margin);
+                const top = Math.min(mouseEvent.clientY + 14, window.innerHeight - this.#tooltip.offsetHeight - margin);
+
+                this.#tooltip.style.left = `${Math.max(margin, left)}px`;
+                this.#tooltip.style.top = `${Math.max(margin, top)}px`;
+            }
+
+            #hideTooltip() {
+                this.#hoveredLinkKey = null;
+                this.#tooltip.hidden = true;
+                this.#hoverLine.style.display = "none";
+            }
+        }
+
+        /** The one-line status in the bottom bar. */
+        class StatusLine {
+            #element;
+
+            constructor(element) {
+                this.#element = element;
+            }
+
+            show(message, isError = false) {
+                this.#element.textContent = message;
+                this.#element.classList.toggle("isError", isError);
+            }
+        }
+
+        /** Reads a model.bin from the upload button, a drag and drop, or ./model.bin over http(s). */
+        class ModelUploader {
+            #fileInput;
+            #dropTarget;
+            #onModelLoaded;
+            #onError;
+
+            constructor({ uploadButton, fileInput, dropTarget, onModelLoaded, onError }) {
+                this.#fileInput = fileInput;
+                this.#dropTarget = dropTarget;
+                this.#onModelLoaded = onModelLoaded;
+                this.#onError = onError;
+
+                uploadButton.addEventListener("click", () => fileInput.click());
+                fileInput.addEventListener("change", () => this.#readFile(fileInput.files[0]));
+                this.#bindDragAndDrop();
+            }
+
+            #bindDragAndDrop() {
+                ["dragenter", "dragover"].forEach(eventName => document.addEventListener(eventName, dragEvent => {
+                    dragEvent.preventDefault();
+                    this.#dropTarget.classList.add("isDraggingFile");
+                }));
+
+                ["dragleave", "drop"].forEach(eventName => document.addEventListener(eventName, dragEvent => {
+                    dragEvent.preventDefault();
+                    this.#dropTarget.classList.remove("isDraggingFile");
+                }));
+
+                document.addEventListener("drop", dropEvent => this.#readFile(dropEvent.dataTransfer.files[0]));
+            }
+
+            #readFile(file) {
+                if (!file) return;
+                file.arrayBuffer().then(arrayBuffer => this.parse(arrayBuffer, file.name));
+            }
+
+            parse(arrayBuffer, fileName) {
+                try {
+                    this.#onModelLoaded(MnistModel.fromArrayBuffer(arrayBuffer), fileName);
+                } catch (error) {
+                    this.#onError(error);
+                }
+                this.#fileInput.value = ""; // allows re-selecting the same file
+            }
+
+            // fetch() is blocked on file://, so this only applies when served over http(s).
+            tryLoadDefaultModel(url = "model.bin") {
+                if (!location.protocol.startsWith("http")) return;
+
+                fetch(url)
+                    .then(response => response.ok ? response.arrayBuffer() : Promise.reject())
+                    .then(arrayBuffer => this.parse(arrayBuffer, url))
+                    .catch(() => { });
+            }
+        }
+
+        /** Wires the drawing, the model and the views together. */
+        class DigitRecognizerApp {
+            #model = null;
+            #drawingGrid = new DrawingGrid(GRID_SIZE);
+            #gridCanvas;
+            #modelInputPreview;
+            #predictionView;
+            #networkView;
+            #statusLine;
+            #modelUploader;
+            #modelPanel;
+            #toggleModelButton;
+            #toggleModelLabel;
+
+            constructor(root = document) {
+                const find = selector => root.querySelector(selector);
+
+                this.#modelInputPreview = new ModelInputPreview(find(".inputPreview"));
+
+                this.#predictionView = new PredictionView({
+                    digitElement: find(".predictedDigit"),
+                    confidenceElement: find(".confidenceText"),
+                    listElement: find(".probabilityList"),
+                    timingElement: find(".timingText")
+                });
+
+                this.#networkView = new NetworkView({
+                    svgElement: find(".networkSvg"),
+                    tooltipElement: find(".linkTooltip")
+                });
+
+                this.#statusLine = new StatusLine(find(".statusText"));
+
+                this.#gridCanvas = new GridCanvas(
+                    find(".drawingCanvas"),
+                    this.#drawingGrid,
+                    new Brush(),
+                    () => this.#recognize()
+                );
+
+                this.#modelUploader = new ModelUploader({
+                    uploadButton: find(".uploadButton"),
+                    fileInput: find(".modelFileInput"),
+                    dropTarget: find(".stage"),
+                    onModelLoaded: (model, fileName) => this.#setModel(model, fileName),
+                    onError: error => this.#statusLine.show(`Failed to load model: ${error.message}`, true)
+                });
+
+                this.#modelPanel = find(".modelPanel");
+                this.#toggleModelButton = find(".toggleModelButton");
+                this.#toggleModelLabel = find(".toggleModelLabel");
+
+                this.#toggleModelButton.addEventListener("click", () => this.#setModelPanelOpen(this.#modelPanel.hidden));
+                find(".closeModelButton").addEventListener("click", () => this.#setModelPanelOpen(false));
+
+                find(".clearButton").addEventListener("click", () => this.#clearCanvas());
+                document.addEventListener("keydown", keyEvent => {
+                    if (keyEvent.key.toLowerCase() === "c" && !keyEvent.ctrlKey && !keyEvent.metaKey) this.#clearCanvas();
+                });
+            }
+
+            start() {
+                this.#predictionView.buildRows(10);
+                this.#statusLine.show("Upload a model.bin to start.");
+                this.#recognize();
+                this.#modelUploader.tryLoadDefaultModel();
+            }
+
+            #setModelPanelOpen(isOpen) {
+                document.body.classList.toggle("isModelPanelOpen", isOpen);
+                this.#modelPanel.hidden = !isOpen;
+                this.#toggleModelLabel.textContent = isOpen ? "Hide model" : "See model";
+                this.#networkView.setVisible(isOpen);
+            }
+
+            #setModel(model, fileName) {
+                if (model.inputSize !== GRID_SIZE * GRID_SIZE) {
+                    throw new Error(`Input layer has ${model.inputSize} neurons, expected ${GRID_SIZE * GRID_SIZE}.`);
+                }
+
+                this.#model = model;
+                this.#toggleModelButton.disabled = false;
+                this.#predictionView.buildRows(model.outputSize);
+                this.#networkView.setModel(model);
+                this.#statusLine.show(
+                    `${fileName}  ·  ${model.architectureLabel}  ·  ${model.parameterCount.toLocaleString()} parameters`
+                );
+                this.#recognize();
+            }
+
+            #clearCanvas() {
+                this.#drawingGrid.clear();
+                this.#recognize();
+            }
+
+            #recognize() {
+                this.#gridCanvas.render();
+
+                if (!this.#model || this.#drawingGrid.isBlank()) {
+                    this.#modelInputPreview.render(this.#drawingGrid.getCenteredInk());
+                    this.#predictionView.renderIdle(this.#model ? "Draw a digit." : "Upload a model to predict.");
+                    this.#networkView.update(null);
+                    return;
+                }
+
+                // Timed together: centering, normalizing and the forward pass.
+                const startTime = performance.now();
+                const centeredInk = this.#drawingGrid.getCenteredInk();
+                const prediction = this.#model.predict(this.#drawingGrid.toModelInput(centeredInk));
+                const elapsedMilliseconds = performance.now() - startTime;
+
+                this.#modelInputPreview.render(centeredInk);
+                this.#predictionView.render(prediction, elapsedMilliseconds);
+                this.#networkView.update(prediction.layerActivations);
+            }
+        }
+
+        new DigitRecognizerApp().start();
+    </script>
+</body>
+
+</html>
